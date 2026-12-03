@@ -117,6 +117,126 @@ export function rejectIBIOutliers(ibis: number[]): number[] {
   return out;
 }
 
+/**
+ * Incremental inter-beat-interval collector. Feed it the global sample indices
+ * of detected peaks (re-detections of earlier peaks are fine): every beat
+ * interval is consumed exactly once.
+ */
+export class BeatTracker {
+  private lastPeak = -1;
+  private rejected = 0;
+  readonly ibis: number[] = [];
+
+  constructor(
+    private fs = 100,
+    private minPeakDistance = 30,
+    private maxIbis = 200
+  ) {}
+
+  /**
+   * Returns the number of new intervals accepted. With `expectedIbiMs` (from
+   * estimatePulsePeriod), intervals more than 35 % away from it are dropped,
+   * which removes double-counted (dicrotic) and missed beats.
+   */
+  addPeaks(globalPeaks: number[], expectedIbiMs?: number): number {
+    let accepted = 0;
+    for (const peak of globalPeaks) {
+      if (this.lastPeak >= 0 && peak - this.lastPeak < this.minPeakDistance) continue;
+      if (this.lastPeak >= 0) {
+        const ibi = ((peak - this.lastPeak) * 1000) / this.fs;
+        const fitsRhythm = expectedIbiMs === undefined || Math.abs(ibi - expectedIbiMs) / expectedIbiMs <= 0.35;
+        if (ibi <= 2000 && ibi >= 300 && fitsRhythm) {
+          const recent = this.ibis.slice(-5).sort((a, b) => a - b);
+          const ref = recent.length >= 3 ? recent[recent.length >> 1] : null;
+          // Reject jumps over 20 %, but resynchronise if the rhythm really changed.
+          if (ref === null || Math.abs(ibi - ref) / ref <= 0.2 || this.rejected >= 3) {
+            this.ibis.push(ibi);
+            if (this.ibis.length > this.maxIbis) this.ibis.shift();
+            this.rejected = 0;
+            accepted++;
+          } else {
+            this.rejected++;
+          }
+        }
+      }
+      this.lastPeak = peak;
+    }
+    return accepted;
+  }
+}
+
+/**
+ * Dominant pulse period from the autocorrelation of a band-passed PPG window.
+ * Picks the shortest lag whose correlation is close to the best one, so the
+ * dicrotic notch (half period) and multiples of the period are not chosen.
+ * Returns null when the signal is not periodic enough to trust (no finger,
+ * motion, poor contact).
+ */
+export function estimatePulsePeriod(
+  signal: ArrayLike<number>,
+  fs = 100,
+  minBpm = 40,
+  maxBpm = 180
+): { periodSamples: number; bpm: number; quality: number } | null {
+  const n = signal.length;
+  const minLag = Math.floor((60 * fs) / maxBpm);
+  const maxLag = Math.ceil((60 * fs) / minBpm);
+  if (n < maxLag * 2) return null;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += signal[i];
+  mean /= n;
+  const x = new Float64Array(n);
+  let energy = 0;
+  for (let i = 0; i < n; i++) {
+    x[i] = signal[i] - mean;
+    energy += x[i] * x[i];
+  }
+  if (energy <= 0) return null;
+  const r = new Float64Array(maxLag + 2);
+  for (let lag = minLag - 1; lag <= maxLag + 1; lag++) {
+    let sum = 0;
+    for (let i = 0; i + lag < n; i++) sum += x[i] * x[i + lag];
+    r[lag] = (sum / energy) * (n / (n - lag));
+  }
+  const peaks: number[] = [];
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    if (r[lag] > r[lag - 1] && r[lag] >= r[lag + 1]) peaks.push(lag);
+  }
+  if (peaks.length === 0) return null;
+  const best = Math.max(...peaks.map((l) => r[l]));
+  if (best < 0.35) return null;
+  const lag = peaks.find((l) => r[l] >= 0.85 * best)!;
+  return { periodSamples: lag, bpm: (60 * fs) / lag, quality: best };
+}
+
+/**
+ * Beat peaks given the pulse period: local maxima above a small amplitude
+ * threshold, keeping only the larger of two candidates closer than 60 % of a
+ * period (that removes the dicrotic-notch bump).
+ */
+export function detectBeats(signal: ArrayLike<number>, periodSamples: number): number[] {
+  const n = signal.length;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += signal[i];
+  mean /= n;
+  let variance = 0;
+  for (let i = 0; i < n; i++) variance += (signal[i] - mean) ** 2;
+  const threshold = mean + 0.2 * Math.sqrt(variance / Math.max(1, n));
+  const refractory = Math.max(20, Math.round(0.6 * periodSamples));
+  const beats: number[] = [];
+  for (let i = 2; i < n - 2; i++) {
+    const v = signal[i];
+    if (v <= threshold || v <= signal[i - 1] || v < signal[i + 1] || v <= signal[i - 2] || v < signal[i + 2]) continue;
+    const last = beats[beats.length - 1];
+    if (last !== undefined && i - last < refractory) {
+      if (v > signal[last]) beats[beats.length - 1] = i;
+    } else {
+      beats.push(i);
+    }
+  }
+  return beats;
+}
+
 /** Convert GSR mV (0.1 mV units) to µS using calibration stub */
 export function mvToMicroSiemens(raw: number, calA = 1.0, calB = 0.0): number {
   // raw is in 0.1 mV units, so voltage_v = raw / 10000

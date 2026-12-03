@@ -47,27 +47,6 @@ export default function SettingsPage() {
         </button>
       </Section>
       
-      {/* Fatigue weights */}
-      <Section title="Heuristic Fatigue Weights">
-        <p className="text-xs text-amber-400 mb-2">These weights control the heuristic fatigue index (not the ML model)</p>
-        {[
-          { key: 'hrDrop', label: 'HR Drop', default: '0.15' },
-          { key: 'hrv', label: 'HRV (RMSSD)', default: '0.35' },
-          { key: 'grip', label: 'Grip Force', default: '0.20' },
-          { key: 'handsOff', label: 'Hands Off Time', default: '0.20' },
-          { key: 'scl', label: 'SCL Drop', default: '0.10' },
-        ].map(w => (
-          <div key={w.key} className="flex items-center justify-between py-1.5 border-b border-cockpit-border/50 text-sm">
-            <span className="text-cockpit-muted">{w.label}</span>
-            <input
-              type="number" step="0.01" min="0" max="1"
-              defaultValue={w.default}
-              className="w-20 bg-cockpit-bg border border-cockpit-border rounded px-2 py-0.5 text-sm text-white text-right font-mono focus:border-cockpit-cyan outline-none"
-            />
-          </div>
-        ))}
-      </Section>
-      
       {/* Theme */}
       <Section title="Theme">
         <label className="flex items-center gap-3 cursor-pointer">

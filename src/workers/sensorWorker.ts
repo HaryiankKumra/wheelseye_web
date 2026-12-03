@@ -5,11 +5,10 @@ import {
   makePPGBandpass,
   makeGSRLowpass,
   applyFilter,
-  detectPeaks,
   computeHRV,
-  rejectIBIOutliers,
-  computeFatigueHeuristic,
-  fatigueLabel,
+  BeatTracker,
+  estimatePulsePeriod,
+  detectBeats,
 } from '@/lib/dsp';
 import type { PhysPacket, FsrPacket, ImuPacket, ImuSample } from '@/types/packets';
 
@@ -20,14 +19,15 @@ const physTracker = createLossTracker();
 const fsrTracker = createLossTracker();
 const imuTracker = createLossTracker();
 
-const MAX_IBI = 200;
-const ibiRing: number[] = [];
+const beats = new BeatTracker(100);
 
 const PPG_BUF = 1000;
+const PULSE_WINDOW = 800; // 8 s at 100 Hz
+const HRV_BEATS = 60; // about the last minute of beats
 const ppgBuf: number[] = [];
 const ppgFiltered: number[] = [];
 let totalPpgSamples = 0;
-let lastPeakGlobalIdx = -1;
+let lastBeatAt = 0;
 let lastHrvRunAt = 0;
 
 let batchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -35,7 +35,8 @@ const pendingPhys: PhysPacket[] = [];
 const pendingFsr: FsrPacket[] = [];
 const pendingImu: ImuPacket[] = [];
 
-let lastHRV = { rmssd: 0, sdnn: 0, pnn50: 0, meanHR: 72 };
+// Zero until real inter-beat intervals exist; never report a placeholder heart rate.
+let lastHRV = { rmssd: 0, sdnn: 0, pnn50: 0, meanHR: 0 };
 let skinTemp = 0;
 let lastTempMs: number | null = null;
 
@@ -47,7 +48,6 @@ function flushBatch() {
     const redSamples: Array<{ ts: number; v: number }> = [];
     const gsrSamples: Array<{ ts: number; v: number; tonic: number; phasic: number }> = [];
     const tempSamples: Array<{ ts: number; v: number }> = [];
-    let latestHR = lastHRV.meanHR;
 
     for (const pkt of pendingPhys) {
       if (typeof pkt.to === 'number' && pkt.to > 0) {
@@ -97,29 +97,21 @@ function flushBatch() {
     const nowMs = Date.now();
     if (ppgFiltered.length >= 100 && nowMs - lastHrvRunAt >= 250) {
       lastHrvRunAt = nowMs;
-      const peaks = detectPeaks(ppgFiltered, 30);
       const bufStartGlobalIdx = totalPpgSamples - ppgFiltered.length;
-      const newGlobalPeaks = peaks
-        .map((localIdx) => bufStartGlobalIdx + localIdx)
-        .filter((globalIdx) => globalIdx > lastPeakGlobalIdx);
-
-      if (newGlobalPeaks.length > 0) {
-        const rawIbis: number[] = [];
-        for (const gp of newGlobalPeaks) {
-          if (lastPeakGlobalIdx >= 0) {
-            const ibiMs = (gp - lastPeakGlobalIdx) * 10; // 100 Hz -> ms
-            if (ibiMs >= 300 && ibiMs <= 2000) rawIbis.push(ibiMs);
-          }
-          lastPeakGlobalIdx = gp;
-        }
-        const cleanIbis = rejectIBIOutliers(rawIbis);
-        for (const ibi of cleanIbis) {
-          ibiRing.push(ibi);
-          if (ibiRing.length > MAX_IBI) ibiRing.shift();
-        }
-        if (ibiRing.length >= 4) {
-          lastHRV = computeHRV(ibiRing);
-          latestHR = lastHRV.meanHR;
+      // Most recent 8 s, skipping the first ~2 s after start while the filter settles.
+      const window = ppgFiltered.slice(-PULSE_WINDOW);
+      const pulse = totalPpgSamples > 200 ? estimatePulsePeriod(window, 100) : null;
+      if (pulse) {
+        const windowStart = ppgFiltered.length - window.length;
+        // Only peaks old enough that a larger neighbour can no longer replace them.
+        const settled = ppgFiltered.length - Math.round(0.6 * pulse.periodSamples) - 2;
+        const peaks = detectBeats(window, pulse.periodSamples)
+          .map((i) => windowStart + i)
+          .filter((i) => i < settled)
+          .map((i) => bufStartGlobalIdx + i);
+        if (beats.addPeaks(peaks, pulse.periodSamples * 10) > 0) {
+          lastBeatAt = nowMs;
+          if (beats.ibis.length >= 8) lastHRV = computeHRV(beats.ibis.slice(-HRV_BEATS));
         }
       }
     }
@@ -154,16 +146,6 @@ function flushBatch() {
       }
     }
 
-    // Heuristic fatigue
-    const hrNorm = Math.min(1, Math.max(0, (latestHR - 40) / 60));
-    const hrvNorm = Math.min(1, Math.max(0, lastHRV.rmssd / 60));
-    const fatigueIdx = computeFatigueHeuristic(hrNorm, hrvNorm, 0.5, 0, 0.5);
-    const fatigueState = {
-      index: fatigueIdx,
-      label: fatigueLabel(fatigueIdx),
-      source: 'heuristic' as const,
-    };
-
     self.postMessage({
       type: 'batch',
       irSamples,
@@ -172,9 +154,8 @@ function flushBatch() {
       tempSamples,
       fsrSamples,
       imuSamples,
-      hrv: { ...lastHRV, ts: nowMs },
+      hrv: { ...lastHRV, ts: lastBeatAt },
       skinTemp,
-      fatigue: fatigueState,
       physLoss: lossPercent(physTracker),
       fsrLoss: lossPercent(fsrTracker),
       imuLoss: lossPercent(imuTracker),

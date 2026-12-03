@@ -92,8 +92,8 @@ export interface GSRFeatures {
 }
 export interface FatigueState {
   index: number;     // 0–100
-  label: 'ALERT' | 'MILD_FATIGUE' | 'DROWSY' | 'CRITICAL';
-  source: 'heuristic' | 'model';
+  label: 'ALERT' | 'MILD_FATIGUE' | 'DROWSY' | 'CRITICAL' | 'DISTRACTED' | 'NO_DATA';
+  source: 'model' | 'none';
 }
 export interface LinkHealth {
   deviceId: 'phys' | 'fsr' | 'imu';

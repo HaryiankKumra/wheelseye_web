@@ -3,6 +3,7 @@ import { useStore } from '@/store/useStore';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Play, Pause, Square, Tag, FileText, Mic } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { RecordBar } from '@/components/panels/RecordBar';
 import { toast } from 'sonner';
 
 const KSS_LABELS = [
@@ -61,6 +62,8 @@ export default function Recording() {
   return (
     <div className="p-4 max-w-3xl mx-auto space-y-4" onKeyDown={handleKey} tabIndex={0}>
       <h1 className="font-display text-lg text-white uppercase tracking-widest">Session Recording</h1>
+      <RecordBar />
+      <p className="text-xs text-cockpit-muted">The bar above saves data to the CSV. The form below only creates an optional cloud (Supabase) session entry.</p>
       
       {/* Session metadata */}
       <div className="glass-card rounded-xl p-4 space-y-3">

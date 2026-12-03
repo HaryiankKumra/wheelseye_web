@@ -22,3 +22,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Face-tracking assets (recreated by npm run setup:vision)
+public/mediapipe/
+
+# Model server: recorded sessions and Python caches
+model_server/logs/
+model_server/data/
+__pycache__/
+
+# Local environment
+.env

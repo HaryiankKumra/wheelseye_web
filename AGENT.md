@@ -17,7 +17,7 @@ npm run build
 
 Use Chrome or Edge on `localhost` for Web Serial. Connect to the **master ESP32**, not a watch or steering node. The master uses 921600 baud. Demo Mode tests the software path only; it is not evidence that the hardware is transmitting.
 
-At handoff, `npm test` passed (47 tests) and `npm run build` passed. Live hardware telemetry has not been verified. `npm run lint` has previously failed because this repository has ESLint 9 installed but no ESLint flat configuration.
+`npm test` (81 tests), `npm run model:test` and `npm run build` pass. Live hardware telemetry has not been verified. `npm run lint` has previously failed because this repository has ESLint 9 installed but no ESLint flat configuration.
 
 ## Source map
 
@@ -38,6 +38,20 @@ At handoff, `npm test` passed (47 tests) and `npm run build` passed. Live hardwa
 | Focused IMU/FSR/store tests | `src/tests/imu.test.ts` |
 
 Firmware sketches were supplied separately as `master (1).ino`, `watch_node.ino`, and `steering_node (1).ino`; no `.ino` files are included in this repository. Read the actual sketches before changing the wire format or claiming a firmware fix. Keep firmware and app packet definitions in sync.
+
+## Face camera and drowsiness model
+
+| Area | Source of truth |
+|---|---|
+| EAR, calibration, blink/closure/PERCLOS (pure, tested) | `src/lib/eye.ts` |
+| Head pose, gaze direction, yawns, nods (pure, tested) | `src/lib/face.ts` |
+| Webcam + MediaPipe face landmarker | `src/lib/eyeCamera.ts`, `src/components/panels/EyeCameraPanel.tsx` |
+| Once-a-second payload and CSV raw values | `src/lib/fusion.ts`, `src/hooks/useFusionLoop.ts` |
+| Server, neural network, baseline, single CSV, training | `model_server/` (`npm run model:test`) |
+
+Feature names and order are duplicated in `src/types/assessment.ts` and `model_server/drowsiness.py`; raw CSV columns are listed in `model_server/server.py` and checked by `src/tests/fusion.test.ts`. Change them together and retrain. The bundled `model.json` is fitted to synthetic data. The 1.5 s closed-eyes alarm is a fixed rule outside the network. Direction thresholds and left/right signs have not been confirmed with a real moving head.
+
+Recorded hardware sessions before the pulse fix showed heart rate around 158 bpm (double counting), GSR tonic of 0 mV (no electrode contact or no `gsr` samples) and skin temperature around 25 °C (MLX90614 not on skin, or `to`/`ta` swapped in firmware). The dashboard now shows `--` with a hint for missing pulse/GSR and flags temperatures under 30 °C; the GSR and temperature causes still need checking on the hardware.
 
 ## Data path
 
@@ -89,8 +103,6 @@ Demo Mode cannot validate ESP-NOW reception, USB bandwidth, wiring, IMU orientat
 
 ### Priority 2: Make sensor-derived metrics trustworthy
 
-- In `sensorWorker.ts`, HRV currently redetects peaks over the rolling PPG buffer and appends the resulting intervals each batch. This can append the same recent inter-beat intervals more than once. Track newly detected peaks/intervals incrementally and add a test proving each beat interval is consumed once.
-- The fatigue heuristic currently supplies fixed placeholder grip/SCL values and a zero hands-off fraction. It therefore does not actually use those live signals. Either wire validated features into it or label the metric as a placeholder; do not present it as a validated drowsiness predictor.
 - The live UI correctly uses voltage for GSR/FSR, but database columns/comments expect `scl` in µS and `grip_mean` in N. Define and enforce a calibration/version contract before producing or displaying those physical units. Do not trust historical values solely because the columns have those names.
 - `mvToMicroSiemens` and `fsrToNewtons` are conversion helpers/stubs, not evidence that either sensor is calibrated. Measure calibration points using the actual analog boards and sensors before enabling them.
 - The `zero_fsr` worker message currently only acknowledges a request; the dashboard baseline action is implemented in the main Zustand store. Avoid adding a second competing baseline path without a clear owner.

@@ -1,13 +1,14 @@
-import { FatigueGauge } from '@/components/gauges/FatigueGauge';
+import { DriverStateCard } from '@/components/gauges/DriverStateCard';
 import { InstrumentCluster } from '@/components/gauges/InstrumentCluster';
 import { SteeringWheel } from '@/components/gauges/SteeringWheel';
 import { LiveCharts } from '@/components/charts/LiveCharts';
 import { EventTimeline } from '@/components/panels/EventTimeline';
 import { LinkHealthPanel } from '@/components/panels/LinkHealthPanel';
 import { ConnectPanel } from '@/components/panels/ConnectPanel';
+import { EyeCameraPanel } from '@/components/panels/EyeCameraPanel';
+import { RecordBar } from '@/components/panels/RecordBar';
 import { useStore } from '@/store/useStore';
 import type { DemoSimulator } from '@/lib/simulator';
-import type { TimelineEvent } from '@/components/panels/EventTimeline';
 
 interface Props {
   worker: Worker | null;
@@ -16,42 +17,45 @@ interface Props {
   onSimulator: (sim: DemoSimulator | null) => void;
 }
 
-const MOCK_EVENTS: TimelineEvent[] = [
-  { id: '1', ts_us: Date.now() * 1000 - 30e9, type: 'hands_off', label: 'Hands off (3.2s)', color: '#ef4444' },
-  { id: '2', ts_us: Date.now() * 1000 - 20e9, type: 'scr_peak', label: 'SCR peak +0.14µS', color: '#10b981' },
-  { id: '3', ts_us: Date.now() * 1000 - 10e9, type: 'hrv_drop', label: 'HRV drop RMSSD<20', color: '#a78bfa' },
-];
-
 export default function LiveCockpit({ worker, sendLine, sim, onSimulator }: Props) {
   const connectionMode = useStore((s) => s.connectionMode);
 
   return (
     <div className="flex flex-col gap-4 p-4 h-full overflow-auto">
-      {/* Top row: Gauge + Cluster + Wheel + Connect */}
-      <div className="grid grid-cols-12 gap-4 min-w-0">
-        {/* Fatigue gauge - hero */}
-        <div className="col-span-12 lg:col-span-4 min-w-0">
-          <FatigueGauge />
+      <RecordBar />
+
+      {/* Verdict and camera */}
+      <div className="grid grid-cols-12 gap-4 min-w-0 shrink-0">
+        <div className="col-span-12 md:col-span-4 xl:col-span-3 min-w-0">
+          <DriverStateCard />
         </div>
-        
-        {/* Instrument cluster */}
-        <div className="col-span-12 lg:col-span-5 flex flex-col gap-3 min-w-0">
+        <div className="col-span-12 md:col-span-8 xl:col-span-9 min-w-0">
+          <EyeCameraPanel />
+        </div>
+      </div>
+
+      {/* Body signals and device connection */}
+      <div className="grid grid-cols-12 gap-4 min-w-0 shrink-0">
+        <div className="col-span-12 xl:col-span-9 min-w-0">
           <InstrumentCluster />
+        </div>
+        <div className="col-span-12 xl:col-span-3 min-w-0">
+          <ConnectPanel worker={worker} sendLine={sendLine} onSimulator={onSimulator} currentSim={sim} />
+        </div>
+      </div>
+
+      <EventTimeline />
+
+      {/* Row 2: steering wheel and link health */}
+      <div className="grid grid-cols-12 gap-4 min-w-0">
+        <div className="col-span-12 xl:col-span-7 min-w-0">
           <SteeringWheel />
         </div>
-        
-        {/* Right panel: Connect + Link Health */}
-        <div className="col-span-12 lg:col-span-3 flex flex-col gap-3 min-w-0">
-          <ConnectPanel 
-            worker={worker}
-            sendLine={sendLine}
-            onSimulator={onSimulator} 
-            currentSim={sim} 
-          />
+        <div className="col-span-12 xl:col-span-5 min-w-0">
           <LinkHealthPanel />
         </div>
       </div>
-      
+
       {/* Charts */}
       {connectionMode !== 'disconnected' ? (
         <LiveCharts />
@@ -60,12 +64,9 @@ export default function LiveCockpit({ worker, sendLine, sim, onSimulator }: Prop
           <div className="w-16 h-16 rounded-full border-2 border-cockpit-border flex items-center justify-center">
             <span className="font-display text-2xl text-cockpit-border">W</span>
           </div>
-          <p className="font-display text-sm uppercase tracking-widest">No signal — connect USB or start Demo</p>
+          <p className="font-display text-sm uppercase tracking-widest">No sensor signal — connect USB or start Demo</p>
         </div>
       )}
-      
-      {/* Event timeline */}
-      <EventTimeline events={MOCK_EVENTS} />
     </div>
   );
 }

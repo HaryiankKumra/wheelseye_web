@@ -115,19 +115,47 @@ psql -h localhost -U postgres -f supabase/schema.sql
 
 ---
 
-## Replacing the Model Stub
+## Face Camera
 
-The model is currently a stub in `src/lib/model.ts` that returns random predictions
-after a fake 400–900 ms latency.
+1. On **Live Cockpit**, click **Start camera** and allow access.
+2. Click **Calibrate eyes**: look straight ahead with eyes open (4 s), then close them at the beep until
+   the double beep. The first phase also sets the "looking ahead" centre.
+3. The panel shows eye ratio, openness, blink rate, closure times, PERCLOS, where the driver is looking
+   (their own left / right / up / down, from head pose and iris position), time looking away, yawns and
+   head nods.
 
-To connect a real model server:
+Video is processed in the browser and is not uploaded or saved. Recalibrate when the driver or camera
+position changes. `npm run setup:vision` re-fetches the face model if `npm install` ran offline.
 
-1. Open `src/lib/model.ts`.
-2. Set `const USE_REAL_MODEL = true;`
-3. Implement the `fetch()` call (the `// TODO` block is already there).
-4. Set `VITE_MODEL_URL=http://your-server:8000` in `.env`.
-5. Your server must accept `POST /predict` with the `ModelPayload` JSON body
-   and return `{ score, label, confidence }`.
+## Model Server and Recording
+
+In a second terminal (Python 3.9+, no packages needed):
+
+```bash
+python3 model_server/server.py
+```
+
+Once a second the dashboard sends face, eye, heart, GSR, grip and steering values. A small neural network
+returns drowsiness and distraction scores, shown as whole numbers out of 10, with the inputs that drove them.
+When either score reaches 65 % (6.5/10) the dashboard beeps (three low tones for drowsy, two high tones for
+distracted) every 2.5 s until it drops; **Beep on / Muted** turns this off. The terminal rings its bell once
+per crossing. The CSV keeps the 0-100 values. Separately from the
+network, eyes held closed for 1.5 s raise an alarm. Heart rate, HRV, GSR and grip are compared with a
+baseline from roughly the first minute after the page is opened.
+
+Press **Record** to save. All recordings are appended to one file, `model_server/data/wheel_data.csv`
+(one row per second, with a recording id, name and label), also available from **Download CSV**. Sensor
+columns are about one-second averages; raw high-rate waveforms are not stored. If the column layout
+changes, the old file is renamed rather than mixed.
+
+**The bundled model is trained on synthetic data.** Its scores are illustrative, not validated. To train
+on your own recordings (at least 30 rows each of Alert, Drowsy and Distracted):
+
+```bash
+python3 model_server/train.py --data model_server/data/wheel_data.csv
+```
+
+Restart the server afterwards. Demo Mode rows are skipped by the trainer.
 
 ---
 
@@ -138,12 +166,13 @@ Sensor parsing and processing run in `src/workers/sensorWorker.ts`:
 | Signal | Processing |
 |--------|-----------|
 | PPG IR | 4th-order Butterworth bandpass 0.5–5 Hz (causal) |
-| Peak detection | Mean-threshold local maxima, minimum distance 30 samples |
-| IBI → HRV | RMSSD, SDNN, pNN50 from up to 200 recent intervals; rejects adjacent interval jumps over 20% |
+| Pulse rate | Autocorrelation over the last 8 s picks the beat period (40-180 bpm), so the dicrotic notch is not counted as a second beat; no reading when the signal is not periodic |
+| Peak detection | Local maxima, one per period (60 % refractory), intervals more than 35 % off the period are dropped |
+| IBI → HRV | RMSSD, SDNN, pNN50 from the last 60 beats |
 | GSR | 0.05 Hz low-pass tonic; phasic = raw − tonic; values are voltage-derived, not calibrated µS |
 | FSR | Baseline subtraction; L/R grip aggregation |
 | IMU | MPU6050 raw axes converted to g and degrees/second; 5 s stationary gyro-bias calibration, selectable steering axis, relative angle integration |
-| Fatigue index | Heuristic estimate — **not a validated model or drowsiness diagnosis** |
+| Drowsiness / distraction | Neural network on eye, head, physiological and wheel features (`model_server/`) — **not a validated model or diagnosis** |
 
 Raw and derived values are kept distinct in the live data path. Sensor samples are buffered in memory;
 the app does not currently persist continuous raw data to Supabase.

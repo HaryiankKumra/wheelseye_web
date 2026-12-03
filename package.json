@@ -8,9 +8,15 @@
     "build": "tsc -b && vite build",
     "lint": "eslint src --ext .ts,.tsx",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "setup:vision": "node scripts/setup-vision.mjs",
+    "postinstall": "node scripts/setup-vision.mjs",
+    "model": "python3 model_server/server.py",
+    "model:train": "python3 model_server/train.py",
+    "model:test": "python3 -m unittest discover -s model_server -p \"test_*.py\""
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
     "@supabase/supabase-js": "^2.49.4",
     "@tanstack/react-query": "^5.80.6",
     "clsx": "^2.1.1",

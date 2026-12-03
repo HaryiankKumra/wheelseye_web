@@ -1,72 +1,74 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useState } from 'react';
+import { useStore } from '@/store/useStore';
+import { EVENT_COLORS, type TimelineEventType } from '@/types/events';
 
-export interface TimelineEvent {
-  id: string;
-  ts_us: number;
-  type: 'hands_off' | 'grip_release' | 'scr_peak' | 'hrv_drop' | 'model_call' | 'manual' | 'kss';
-  label: string;
-  color: string;
-}
-
-const TYPE_COLORS: Record<TimelineEvent['type'], string> = {
-  hands_off: '#ef4444',
-  grip_release: '#f97316',
-  scr_peak: '#10b981',
-  hrv_drop: '#a78bfa',
-  model_call: '#00d4ff',
-  manual: '#f59e0b',
-  kss: '#ec4899',
-};
+const LEGEND: Array<[TimelineEventType, string]> = [
+  ['eye_closure', 'long eye closure'],
+  ['state_change', 'state change'],
+  ['calibration', 'calibration'],
+];
 
 interface Props {
-  events: TimelineEvent[];
   windowMs?: number;
 }
 
-export function EventTimeline({ events, windowMs = 60000 }: Props) {
-  const now = Date.now() * 1000;
-  const start = now - windowMs * 1000;
-  
-  const visible = events.filter(e => e.ts_us >= start);
-  
+/** Live strip of detected events (newest on the right) plus the most recent entries. */
+export function EventTimeline({ windowMs = 120_000 }: Props) {
+  const events = useStore((s) => s.events);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const startUs = (now - windowMs) * 1000;
+  const visible = events.filter((e) => e.ts_us >= startUs);
+  const recent = events.slice(-4).reverse();
+
   return (
     <div className="glass-card rounded-xl p-3">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="text-xs font-display text-cockpit-muted uppercase tracking-wider">Event Timeline</span>
-        <div className="flex gap-2 ml-auto">
-          {Object.entries(TYPE_COLORS).map(([type, color]) => (
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <span className="text-xs font-display text-cockpit-muted uppercase tracking-wider">
+          Event Timeline · last {Math.round(windowMs / 60_000)} min
+        </span>
+        <div className="flex flex-wrap gap-3 ml-auto">
+          {LEGEND.map(([type, label]) => (
             <span key={type} className="flex items-center gap-1 text-xs text-cockpit-muted">
-              <span className="w-2 h-2 rounded-full" style={{ background: color }} />
-              {type.replace('_', ' ')}
+              <span className="w-2 h-2 rounded-full" style={{ background: EVENT_COLORS[type] }} />
+              {label}
             </span>
           ))}
         </div>
       </div>
-      
+
       <div className="relative h-8 bg-cockpit-bg rounded overflow-hidden border border-cockpit-border">
-        <AnimatePresence>
-          {visible.map(ev => {
-            const pct = ((ev.ts_us - start) / (windowMs * 1000)) * 100;
-            return (
-              <motion.div
-                key={ev.id}
-                initial={{ opacity: 0, scaleY: 0 }}
-                animate={{ opacity: 1, scaleY: 1 }}
-                exit={{ opacity: 0 }}
-                className="absolute top-0 bottom-0 w-0.5 group"
-                style={{ left: `${pct}%`, background: ev.color }}
-                title={ev.label}
-              >
-                <div className="absolute -top-6 left-1 text-xs whitespace-nowrap bg-cockpit-card px-1 rounded opacity-0 group-hover:opacity-100 pointer-events-none z-10"
-                  style={{ color: ev.color }}>
-                  {ev.label}
-                </div>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
+        {visible.map((ev) => (
+          <div
+            key={ev.id}
+            className="absolute top-0 bottom-0 w-0.5"
+            style={{ left: `${((ev.ts_us - startUs) / (windowMs * 1000)) * 100}%`, background: EVENT_COLORS[ev.type] }}
+            title={`${new Date(ev.ts_us / 1000).toLocaleTimeString()} · ${ev.label}`}
+          />
+        ))}
+        {visible.length === 0 && (
+          <span className="absolute inset-0 flex items-center justify-center text-[11px] text-cockpit-muted">
+            No events yet
+          </span>
+        )}
       </div>
+
+      {recent.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-mono">
+          {recent.map((ev) => (
+            <li key={ev.id} className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: EVENT_COLORS[ev.type] }} />
+              <span className="text-cockpit-muted">{new Date(ev.ts_us / 1000).toLocaleTimeString()}</span>
+              <span style={{ color: EVENT_COLORS[ev.type] }}>{ev.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

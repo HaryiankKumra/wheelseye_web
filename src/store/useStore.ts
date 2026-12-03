@@ -4,6 +4,41 @@ import { TimestampedRing } from '@/lib/ringBuffer';
 import { computePlaneTiltDeg, wrapAngle180 } from '@/lib/imu';
 import { DEFAULT_FSR_SPAN } from '@/lib/grip';
 import type { FatigueState, LinkHealth } from '@/types/packets';
+import type { EyeCalibration, EyeFeatures } from '@/lib/eye';
+import type { TimelineEvent } from '@/types/events';
+import type { Assessment, GroundTruth, ModelServerStatus } from '@/types/assessment';
+import type { FaceFeatures } from '@/lib/face';
+
+const MAX_EVENTS = 200;
+
+export interface EyeState {
+  camera: 'off' | 'starting' | 'on' | 'error';
+  error: string | null;
+  fps: number;
+  calibration: EyeCalibration;
+  features: EyeFeatures | null;
+  face: FaceFeatures | null;
+  ears: { left: number; right: number };
+}
+
+export interface RecordingState {
+  active: boolean;
+  id: string;
+  name: string;
+  startedAt: number;
+  /** Rows the server confirmed it wrote for this recording. */
+  rows: number;
+}
+
+const INITIAL_EYE: EyeState = {
+  camera: 'off',
+  error: null,
+  fps: 0,
+  calibration: { phase: 'none', progress: 0, earOpen: 0, earClosed: 0, error: null },
+  features: null,
+  face: null,
+  ears: { left: 0, right: 0 },
+};
 
 const PPG_CAP = 8000;
 const GSR_CAP = 8000;
@@ -92,7 +127,16 @@ export interface StoreState {
   skinTemp: number;
   fatigue: FatigueState;
   linkHealth: { phys: Partial<LinkHealth>; fsr: Partial<LinkHealth>; imu: Partial<LinkHealth> };
-  modelResult: { score: number; label: string; confidence: number; latency_ms: number; ts: number } | null;
+
+  // Camera eye tracking + fused drowsiness assessment
+  eye: EyeState;
+  assessment: Assessment | null;
+  modelServer: ModelServerStatus;
+  /** Optional self-reported ground truth sent with each window for later training. */
+  groundTruth: GroundTruth;
+  recording: RecordingState;
+  alertsMuted: boolean;
+  events: TimelineEvent[];
 
   // Session
   session: SessionMeta;
@@ -110,7 +154,15 @@ export interface StoreState {
   setSkinTemp: (t: number) => void;
   setFatigue: (f: FatigueState) => void;
   setLinkHealth: (lh: Partial<StoreState['linkHealth']>) => void;
-  setModelResult: (r: StoreState['modelResult']) => void;
+  setEye: (e: Partial<EyeState>) => void;
+  setAssessment: (a: Assessment | null) => void;
+  setModelServer: (m: Partial<ModelServerStatus>) => void;
+  setGroundTruth: (g: GroundTruth) => void;
+  startRecording: (name: string) => void;
+  stopRecording: () => void;
+  countRecordedRow: () => void;
+  setAlertsMuted: (muted: boolean) => void;
+  addEvent: (e: Omit<TimelineEvent, 'id'>) => void;
   setSession: (s: Partial<SessionMeta>) => void;
   setWindowSeconds: (n: number) => void;
   setNightMode: (v: boolean) => void;
@@ -172,9 +224,15 @@ export const useStore = create<StoreState>()(
 
     hrv: { rmssd: 0, sdnn: 0, pnn50: 0, meanHR: 0, ts: 0 },
     skinTemp: 0,
-    fatigue: { index: 0, label: 'ALERT', source: 'heuristic' },
+    fatigue: { index: 0, label: 'NO_DATA', source: 'none' },
     linkHealth: { phys: {}, fsr: {}, imu: {} },
-    modelResult: null,
+    eye: INITIAL_EYE,
+    assessment: null,
+    modelServer: { online: false, info: null, lastError: null, latencyMs: 0, csvRows: 0 },
+    groundTruth: null,
+    recording: { active: false, id: '', name: '', startedAt: 0, rows: 0 },
+    alertsMuted: false,
+    events: [],
 
     session: {
       id: null,
@@ -341,7 +399,7 @@ export const useStore = create<StoreState>()(
         if (
           Math.abs(batch.hrv.meanHR - prev.meanHR) >= 0.2 ||
           Math.abs(batch.hrv.rmssd - prev.rmssd) >= 0.1 ||
-          prev.ts === 0
+          batch.hrv.ts !== prev.ts
         ) {
           next.hrv = batch.hrv;
         }
@@ -349,13 +407,6 @@ export const useStore = create<StoreState>()(
       if (batch.skinTemp !== undefined && batch.skinTemp > 0 && batch.skinTemp !== state.skinTemp) {
         next.skinTemp = batch.skinTemp;
       }
-      if (batch.fatigue) {
-        const prev = state.fatigue;
-        if (Math.abs(batch.fatigue.index - prev.index) >= 0.4 || batch.fatigue.label !== prev.label) {
-          next.fatigue = batch.fatigue;
-        }
-      }
-
       if (Object.keys(next).length > 0) {
         set(next);
       }
@@ -365,7 +416,19 @@ export const useStore = create<StoreState>()(
     setSkinTemp: (skinTemp) => set({ skinTemp }),
     setFatigue: (fatigue) => set({ fatigue }),
     setLinkHealth: (lh) => set((s) => ({ linkHealth: { ...s.linkHealth, ...lh } })),
-    setModelResult: (modelResult) => set({ modelResult }),
+    setEye: (e) => set((s) => ({ eye: { ...s.eye, ...e } })),
+    setAssessment: (assessment) => set({ assessment }),
+    setModelServer: (m) => set((s) => ({ modelServer: { ...s.modelServer, ...m } })),
+    setGroundTruth: (groundTruth) => set({ groundTruth }),
+    startRecording: (name) =>
+      set({ recording: { active: true, id: new Date().toISOString().replace(/[:.]/g, '-'), name, startedAt: Date.now(), rows: 0 } }),
+    stopRecording: () => set((s) => ({ recording: { ...s.recording, active: false } })),
+    setAlertsMuted: (alertsMuted) => set({ alertsMuted }),
+    countRecordedRow: () => set((s) => ({ recording: { ...s.recording, rows: s.recording.rows + 1 } })),
+    addEvent: (e) =>
+      set((s) => ({
+        events: [...s.events.slice(-(MAX_EVENTS - 1)), { ...e, id: `${e.ts_us}-${e.type}-${s.events.length}` }],
+      })),
     setSession: (s) => set((prev) => ({ session: { ...prev.session, ...s } })),
     setWindowSeconds: (windowSeconds) => set({ windowSeconds }),
     setNightMode: (nightMode) => set({ nightMode }),
@@ -507,6 +570,8 @@ export const useStore = create<StoreState>()(
         fsrSpan: [DEFAULT_FSR_SPAN, DEFAULT_FSR_SPAN, DEFAULT_FSR_SPAN, DEFAULT_FSR_SPAN],
         lastImuPacketAt: 0,
         lastFsrPacketAt: 0,
+        hrv: { rmssd: 0, sdnn: 0, pnn50: 0, meanHR: 0, ts: 0 },
+        events: [],
         gameSteeringAngle: 0,
         gameSteeringRateDps: 0,
         imuCalibration:

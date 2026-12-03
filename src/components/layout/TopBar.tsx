@@ -1,6 +1,6 @@
 import { useStore } from '@/store/useStore';
-import { Wifi, WifiOff, Circle, Database, AlertTriangle } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { Wifi, WifiOff, Circle, AlertTriangle, Camera, Cpu } from 'lucide-react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { intervalToDuration } from 'date-fns';
 
 export function TopBar() {
@@ -10,7 +10,9 @@ export function TopBar() {
   const linkHealth = useStore((s) => s.linkHealth);
   const fatigueLabel = useStore((s) => s.fatigue.label);
   const [elapsed, setElapsed] = useState('00:00:00');
-  const [syncStatus] = useState<'ok' | 'queued'>('ok');
+  const cameraOn = useStore((s) => s.eye.camera === 'on');
+  const eyeCalibrated = useStore((s) => s.eye.calibration.phase === 'done');
+  const modelOnline = useStore((s) => s.modelServer.online);
 
   useEffect(() => {
     if (!session.startedAt || !session.recording) return;
@@ -28,6 +30,8 @@ export function TopBar() {
   const statusColor = fatigueLabel === 'CRITICAL' ? 'bg-red-500' 
     : fatigueLabel === 'DROWSY' ? 'bg-amber-500'
     : fatigueLabel === 'MILD_FATIGUE' ? 'bg-yellow-500'
+    : fatigueLabel === 'NO_DATA' ? 'bg-gray-600'
+    : fatigueLabel === 'DISTRACTED' ? 'bg-purple-400'
     : 'bg-green-500';
 
   return (
@@ -50,12 +54,14 @@ export function TopBar() {
       
       <div className="flex-1" />
       
-      {/* Sync status */}
-      <div className="flex items-center gap-1 text-xs text-cockpit-muted">
-        <Database size={12} />
-        <span>{syncStatus === 'ok' ? 'Cloud: OK' : 'Queued'}</span>
-      </div>
-      
+      {/* Camera + model server status */}
+      <StatusChip
+        icon={<Camera size={12} />}
+        label={cameraOn ? (eyeCalibrated ? 'Camera' : 'Camera · uncalibrated') : 'Camera off'}
+        tone={cameraOn ? (eyeCalibrated ? 'ok' : 'warn') : 'off'}
+      />
+      <StatusChip icon={<Cpu size={12} />} label={modelOnline ? 'Model server' : 'Model offline'} tone={modelOnline ? 'ok' : 'off'} />
+
       {/* Link health chips */}
       <div className="flex gap-2">
         <LinkChip label="PHYS" data={linkHealth.phys} />
@@ -66,6 +72,21 @@ export function TopBar() {
       {/* Connection chip */}
       <ConnectionChip mode={connectionMode} mac={deviceMac} />
     </header>
+  );
+}
+
+function StatusChip({ icon, label, tone }: { icon: ReactNode; label: string; tone: 'ok' | 'warn' | 'off' }) {
+  const cls =
+    tone === 'ok'
+      ? 'text-green-400 border-green-500/30 bg-green-500/5'
+      : tone === 'warn'
+        ? 'text-amber-400 border-amber-500/30 bg-amber-500/5'
+        : 'text-cockpit-muted border-cockpit-border';
+  return (
+    <div className={`hidden md:flex items-center gap-1.5 text-xs px-2 py-0.5 rounded border ${cls}`}>
+      {icon}
+      <span>{label}</span>
+    </div>
   );
 }
 
