@@ -3,7 +3,9 @@ import { useStore } from '@/store/useStore';
 
 interface MiniGaugeProps {
   label: string;
-  value: number;
+  /** null = no trustworthy reading right now. */
+  value: number | null;
+  note?: string;
   unit: string;
   min: number;
   max: number;
@@ -12,14 +14,14 @@ interface MiniGaugeProps {
   warning?: boolean;
 }
 
-function MiniGauge({ label, value, unit, min, max, color = '#00d4ff', decimals = 0, warning }: MiniGaugeProps) {
-  const pct = Math.min(1, Math.max(0, (value - min) / (max - min)));
+function MiniGauge({ label, value, note, unit, min, max, color = '#00d4ff', decimals = 0, warning }: MiniGaugeProps) {
+  const pct = value === null ? 0 : Math.min(1, Math.max(0, (value - min) / (max - min)));
   const angle = -90 + pct * 180;
   const activeColor = warning ? '#f59e0b' : color;
 
   return (
-    <div className={`glass-card rounded-xl p-3 flex flex-col items-center gap-1 min-w-[100px] ${warning ? 'border-amber-500/40' : ''}`}>
-      <span className="text-xs text-cockpit-muted font-display uppercase tracking-wider">{label}</span>
+    <div className={`glass-card rounded-xl p-2 flex flex-col items-center gap-0.5 min-w-0 ${warning ? 'border-amber-500/40' : ''}`}>
+      <span className="text-[10px] text-cockpit-muted font-display uppercase tracking-wider text-center">{label}</span>
       <div className="relative w-16 h-10 flex items-end justify-center">
         <svg width="64" height="40" viewBox="0 0 64 40">
           <path d="M 8 36 A 24 24 0 0 1 56 36" fill="none" stroke="#1f2937" strokeWidth="4" strokeLinecap="round" />
@@ -52,43 +54,56 @@ function MiniGauge({ label, value, unit, min, max, color = '#00d4ff', decimals =
           className="font-display text-xl font-bold tabular-nums"
           style={{ color: activeColor }}
         >
-          {value.toFixed(decimals)}
+          {value === null ? '--' : value.toFixed(decimals)}
         </span>
         <span className="text-xs text-cockpit-muted">{unit}</span>
       </div>
+      {note && <span className="text-[10px] text-amber-400 text-center leading-tight">{note}</span>}
     </div>
   );
 }
 
+const STALE_MS = 3000;
+
 export function InstrumentCluster() {
-  const meanHR = useStore((s) => s.hrv.meanHR);
-  const rmssd = useStore((s) => s.hrv.rmssd);
+  const hrv = useStore((s) => s.hrv);
   const skinTemp = useStore((s) => s.skinTemp);
+  const live = useStore((s) => s.connectionMode !== 'disconnected');
   const gsrTonicRing = useStore((s) => s.gsrTonicRing);
   const fsrRings = useStore((s) => s.fsrRings);
 
-  const [mvStats, setMvStats] = useState({ gsr: 0, grip: 0 });
+  const [view, setView] = useState({ gsr: null as number | null, grip: null as number | null, pulseFresh: false });
 
   useEffect(() => {
     const id = setInterval(() => {
-      const gsr = gsrTonicRing.length > 0 ? average(gsrTonicRing.val.last(10)) / 10 : 0;
+      const st = useStore.getState();
+      const gsr = gsrTonicRing.length > 0 ? average(gsrTonicRing.val.last(10)) / 10 : null;
       const grip =
-        fsrRings.reduce(
-          (sum, ring) => sum + (ring.length > 0 ? average(ring.val.last(20)) / 10 : 0),
-          0
-        ) / fsrRings.length;
-      setMvStats({ gsr, grip });
+        fsrRings[0].length > 0
+          ? fsrRings.reduce((sum, ring) => sum + average(ring.val.last(20)) / 10, 0) / fsrRings.length
+          : null;
+      setView({ gsr, grip, pulseFresh: st.hrv.meanHR > 0 && Date.now() - st.hrv.ts < STALE_MS });
     }, 150);
     return () => clearInterval(id);
   }, [gsrTonicRing, fsrRings]);
 
+  const pulseOk = live && view.pulseFresh;
+  const hr = pulseOk ? hrv.meanHR : null;
+  const rmssd = pulseOk ? hrv.rmssd : null;
+  const temp = live && skinTemp > 0 ? skinTemp : null;
+  // Under ~1 mV the electrodes are effectively open (no skin contact).
+  const gsr = live && view.gsr !== null && view.gsr >= 1 ? view.gsr : null;
+
   return (
-    <div className="flex flex-wrap gap-3 justify-center">
-      <MiniGauge label="Heart Rate" value={meanHR || 0} unit="BPM" min={40} max={120} color="#ef4444" warning={meanHR > 0 && (meanHR < 50 || meanHR > 100)} />
-      <MiniGauge label="Skin Temp" value={skinTemp} unit="°C" min={18} max={40} color="#f97316" decimals={1} warning={skinTemp > 37} />
-      <MiniGauge label="GSR Signal" value={mvStats.gsr} unit="mV" min={0} max={3300} color="#10b981" decimals={1} />
-      <MiniGauge label="HRV RMSSD" value={rmssd} unit="ms" min={0} max={80} color="#00d4ff" decimals={1} warning={rmssd > 0 && rmssd < 15} />
-      <MiniGauge label="Grip Signal" value={mvStats.grip} unit="mV" min={0} max={3300} color="#a78bfa" decimals={1} />
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <MiniGauge label="Heart Rate" value={hr} unit="BPM" min={40} max={140} color="#ef4444" warning={hr !== null && (hr < 50 || hr > 110)}
+        note={live && !pulseOk ? 'no clear pulse: check finger contact' : undefined} />
+      <MiniGauge label="Skin Temp" value={temp} unit="°C" min={20} max={40} color="#f97316" decimals={1} warning={temp !== null && (temp < 30 || temp > 37.5)}
+        note={temp !== null && temp < 30 ? 'too low for skin: sensor not touching?' : undefined} />
+      <MiniGauge label="GSR Signal" value={gsr} unit="mV" min={0} max={3300} color="#10b981" decimals={1}
+        note={live && gsr === null ? 'no signal: check electrodes' : undefined} />
+      <MiniGauge label="HRV RMSSD" value={rmssd} unit="ms" min={0} max={150} color="#00d4ff" decimals={0} warning={rmssd !== null && rmssd < 15} />
+      <MiniGauge label="Grip Signal" value={live ? view.grip : null} unit="mV" min={0} max={3300} color="#a78bfa" decimals={0} />
     </div>
   );
 }

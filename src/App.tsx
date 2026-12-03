@@ -3,6 +3,8 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { useStore } from '@/store/useStore';
+import { useFusionLoop } from '@/hooks/useFusionLoop';
+import { useAlertSounds } from '@/hooks/useAlertSounds';
 import type { DemoSimulator } from '@/lib/simulator';
 import type { DeviceStats, LinkHealth } from '@/types/packets';
 
@@ -50,6 +52,9 @@ export default function App() {
   const workerRef = useRef<Worker | null>(null);
   const [sim, setSim] = useState<DemoSimulator | null>(null);
   const lastHeartbeatRef = useRef({ ts: 0, phys: 0, fsr: 0, imu: 0 });
+
+  useFusionLoop();
+  useAlertSounds();
 
   const sendLine = useCallback((line: string) => {
     workerRef.current?.postMessage({ type: 'line', data: line });
