@@ -1,0 +1,159 @@
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg: #0a0c0f;
+    --surface: #111318;
+    --card: #161b22;
+    --border: #1f2937;
+    --cyan: #00d4ff;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --green: #10b981;
+    --muted: #6b7280;
+  }
+
+  * {
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: #1f2937 #0a0c0f;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0a0c0f;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #1f2937;
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #374151;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    background: var(--bg);
+    color: #e5e7eb;
+    font-family: 'Inter', sans-serif;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  .glass-card {
+    @apply bg-cockpit-card border border-cockpit-border;
+    background: linear-gradient(135deg, rgba(22, 27, 34, 0.96) 0%, rgba(17, 19, 24, 0.99) 100%);
+    box-shadow: 0 1px 0 0 rgba(0, 212, 255, 0.08) inset, 0 4px 20px rgba(0, 0, 0, 0.45);
+  }
+
+  .gauge-track {
+    fill: none;
+    stroke: #1f2937;
+    stroke-linecap: round;
+  }
+
+  .gauge-fill {
+    fill: none;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.4s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.4s;
+  }
+
+  .display-num {
+    font-family: 'Orbitron', monospace;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+
+  .uplot-container canvas {
+    border-radius: 4px;
+  }
+
+  .night-mode {
+    filter: brightness(0.35) contrast(1.1);
+  }
+}
+
+/* uPlot theme overrides */
+.uplot {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #9ca3af;
+  width: 100%;
+}
+
+.u-title {
+  display: none;
+}
+
+.u-legend {
+  display: none;
+}
+
+.u-cursor-x,
+.u-cursor-y {
+  border-color: rgba(0, 212, 255, 0.35) !important;
+}
+
+.u-cursor-pt {
+  border: 2px solid #0a0c0f !important;
+  box-shadow: 0 0 8px currentColor;
+}
+
+/* Recording pulse */
+@keyframes recPulse {
+
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+}
+
+.rec-dot {
+  animation: recPulse 1s ease-in-out infinite;
+}
+
+/* Critical glow edges */
+@keyframes criticalEdge {
+
+  0%,
+  100% {
+    box-shadow: 0 0 0px transparent, inset 0 0 0px transparent;
+  }
+
+  50% {
+    box-shadow: 0 0 40px rgba(239, 68, 68, 0.4), inset 0 0 40px rgba(239, 68, 68, 0.1);
+  }
+}
+
+.critical-glow {
+  animation: criticalEdge 1.5s ease-in-out infinite;
+}
